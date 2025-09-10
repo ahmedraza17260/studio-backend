@@ -17,7 +17,7 @@ sudo apt install -y git curl build-essential ffmpeg python3 python3-pip
 # Install yt-dlp (system)
 pip3 install --user yt-dlp
 # Make sure ~/.local/bin is in PATH (or install yt-dlp system-wide)
-
+```
 
 2. Clone & Configure
 ```bash
@@ -26,6 +26,7 @@ cd studio-backend
 cp .env.example .env
 # edit .env as needed
 npm install
+```
 
 3. Start with pm2
 ```bash
@@ -33,3 +34,4 @@ sudo npm install -g pm2
 pm2 start pm2.config.js
 pm2 save
 pm2 startup
+```

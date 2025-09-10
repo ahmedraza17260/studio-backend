@@ -20,7 +20,7 @@ pip3 install --user yt-dlp
 
 
 2. Clone & Configure
-
+```bash
 git clone https://github.com/ahmedraza17260/studio-backend.git
 cd studio-backend
 cp .env.example .env
@@ -28,7 +28,7 @@ cp .env.example .env
 npm install
 
 3. Start with pm2
-
+```bash
 sudo npm install -g pm2
 pm2 start pm2.config.js
 pm2 save

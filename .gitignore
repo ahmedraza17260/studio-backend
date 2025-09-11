@@ -2,4 +2,5 @@ keys/
 *.pem
 *.pub
 /node_modules
-.env.production
+.env
+.env.*

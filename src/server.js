@@ -2,6 +2,7 @@ import express from "express";
 import { spawn } from "child_process";
 import dotenv from "dotenv";
 import os from "os";
+import cors from "cors";
 
 dotenv.config();
 
@@ -11,7 +12,16 @@ const MAX_CONCURRENT_JOBS = parseInt(process.env.MAX_CONCURRENT_JOBS || "2", 10)
 const JOB_TIMEOUT_MS = parseInt(process.env.JOB_TIMEOUT_MS || "900000", 10); // 15 min
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
 
-const app = express();
+
+const app = express();   // ✅ initialize app first
+
+// ✅ CORS middleware
+app.use(cors());
+
+// Optional: JSON parser
+app.use(express.json());
+
+
 
 let activeJobs = 0;
 

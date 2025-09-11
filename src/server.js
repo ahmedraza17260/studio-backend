@@ -1,33 +1,27 @@
+// server.js
 import express from "express";
-import { spawn } from "child_process";
 import dotenv from "dotenv";
 import os from "os";
 import cors from "cors";
+import ytdl from "@distube/ytdl-core"; // correct package
+import ffmpeg from "fluent-ffmpeg";
+import ffmpegPath from "ffmpeg-static";
 
 dotenv.config();
 
 const PORT = parseInt(process.env.PORT || "4000", 10);
 const HOST = process.env.HOST || "0.0.0.0";
-const MAX_CONCURRENT_JOBS = parseInt(process.env.MAX_CONCURRENT_JOBS || "2", 10);
 const JOB_TIMEOUT_MS = parseInt(process.env.JOB_TIMEOUT_MS || "900000", 10); // 15 min
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map(s => s.trim())
+  .filter(Boolean);
 
-
-const app = express();   // ✅ initialize app first
-
-// ✅ CORS middleware
+const app = express();
 app.use(cors());
-
-// Optional: JSON parser
 app.use(express.json());
 
-
-
-let activeJobs = 0;
-
-/**
- * Basic CORS handling for allowed origins
- */
+/** CORS handling */
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   if (!origin || ALLOWED_ORIGINS.length === 0 || ALLOWED_ORIGINS.includes(origin)) {
@@ -39,146 +33,160 @@ app.use((req, res, next) => {
   next();
 });
 
+/** Root route */
 app.get("/", (req, res) => {
   res.type("html").send(`
     <h2>✅ Studio Backend - YouTube Downloader API</h2>
     <p>Routes:</p>
     <ul>
-      <li><code>/download?url=&lt;VIDEO_URL&gt;</code> &rarr; streams mp4 (max 720p)</li>
-      <li><code>/info?url=&lt;VIDEO_URL&gt;</code> &rarr; returns basic info (using yt-dlp)</li>
+      <li><code>/download?url=&lt;VIDEO_URL&gt;</code> → download 4K mp4</li>
+      <li><code>/info?url=&lt;VIDEO_URL&gt;</code> → video info + formats</li>
+      <li><code>/health</code> → server health</li>
     </ul>
-    <p>Note: max concurrent jobs: <strong>${MAX_CONCURRENT_JOBS}</strong></p>
   `);
 });
 
-/**
- * /info route - run yt-dlp --dump-json (non-blocking metadata)
- */
+/** /info → returns video metadata + available formats */
 app.get("/info", async (req, res) => {
   const url = req.query.url;
   if (!url) return res.status(400).json({ error: "Missing url parameter" });
 
-  const ytdlp = spawn("yt-dlp", ["-j", url]);
+  try {
+    const info = await ytdl.getInfo(url);
 
-  let out = "";
-  let err = "";
+    // 🎵 Audio-only
+    const audioStreams = info.formats
+      .filter(f => f.mimeType?.includes("audio") && !f.hasVideo)
+      .map(f => ({
+        itag: f.itag,
+        quality: f.audioBitrate ? `${f.audioBitrate}kbps` : "audio",
+        url: f.url
+      }));
 
-  ytdlp.stdout.on("data", (d) => (out += d.toString()));
-  ytdlp.stderr.on("data", (d) => (err += d.toString()));
+    // 🎥 Video + Audio (progressive) up to 720p
+    const videoStreams = info.formats
+      .filter(f => f.hasAudio && f.hasVideo && f.qualityLabel && f.mimeType?.includes("video"))
+      .filter(f => {
+        const q = parseInt(f.qualityLabel); // "720p" → 720
+        return !isNaN(q) && q <= 720; // 144–720p only
+      })
+      .map(f => ({
+        itag: f.itag,
+        quality: f.qualityLabel,
+        url: f.url
+      }));
 
-  ytdlp.on("close", (code) => {
-    if (code !== 0) {
-      console.error("yt-dlp info error:", err);
-      return res.status(500).json({ error: "Failed to fetch info", details: err.slice(0, 2000) });
-    }
-    try {
-      const parsed = JSON.parse(out);
-      return res.json(parsed);
-    } catch (e) {
-      return res.status(500).json({ error: "Failed to parse yt-dlp output", raw: out.slice(0, 2000) });
-    }
-  });
+    return res.json({
+      title: info.videoDetails.title,
+      audioStreams,
+      videoStreams
+    });
+  } catch (err) {
+    console.error("ytdl info error:", err?.message || err);
+    return res.status(500).json({
+      error: "Failed to fetch info",
+      audioStreams: [],
+      videoStreams: []
+    });
+  }
 });
 
-/**
- * /download route - streams video (yt-dlp -> ffmpeg -> response)
- *
- * Query params:
- *  - url (required)
- *  - filename (optional)
- *
- * Behavior:
- *  - Reject if activeJobs >= MAX_CONCURRENT_JOBS
- *  - Set Content-Disposition and stream binary mp4
- *  - Kill child processes if client disconnects
- */
-app.get("/download", (req, res) => {
+
+/** /download → mux highest video + highest audio into mp4 */
+// app.get("/download", async (req, res) => {
+//   const url = req.query.url;
+//   if (!url) return res.status(400).json({ error: "Missing url parameter" });
+
+//   const startTime = Date.now();
+//   const safeFilename = (req.query.filename || "video").replace(/[^\w\-_. ]+/g, "");
+//   res.setHeader("Content-Disposition", `attachment; filename="${safeFilename}.mp4"`);
+//   res.setHeader("Content-Type", "video/mp4");
+
+//   try {
+//     const info = await ytdl.getInfo(url);
+//     const videoFormat = ytdl.chooseFormat(info.formats, { quality: "highestvideo" });
+//     const audioFormat = ytdl.chooseFormat(info.formats, { quality: "highestaudio" });
+
+//     if (!videoFormat || !audioFormat) throw new Error("No suitable video/audio format found");
+
+//     const proc = ffmpeg()
+//       .setFfmpegPath(ffmpegPath)
+//       .input(videoFormat.url)
+//       .input(audioFormat.url)
+//       .videoCodec("copy")
+//       .audioCodec("aac")
+//       .format("mp4")
+//       .outputOptions("-movflags frag_keyframe+empty_moov")
+//       .on("end", () => {
+//         console.info(`[${new Date().toISOString()}] Job finished. Duration: ${Date.now() - startTime} ms`);
+//       })
+//       .on("error", (err) => {
+//         console.error("ffmpeg error:", err?.message || err);
+//         if (!res.headersSent) res.status(500).json({ error: "Download failed", details: err?.message || String(err) });
+//       });
+
+//     proc.pipe(res, { end: true });
+
+//     // Timeout protection
+//     const timeout = setTimeout(() => {
+//       console.warn("Job timed out. Killing ffmpeg.");
+//       try { proc.kill("SIGKILL"); } catch (e) { }
+//     }, JOB_TIMEOUT_MS);
+
+//     req.on("close", () => {
+//       clearTimeout(timeout);
+//       if (!res.writableEnded) {
+//         console.warn("Client disconnected. Killing ffmpeg.");
+//         try { proc.kill("SIGKILL"); } catch (e) { }
+//       }
+//     });
+//   } catch (err) {
+//     console.error("download error:", err?.message || err);
+//     if (!res.headersSent) res.status(500).json({ error: "Unexpected error", details: err?.message || String(err) });
+//   }
+// });
+
+
+/** /download → download selected itag */
+app.get("/download", async (req, res) => {
   const url = req.query.url;
-  if (!url) return res.status(400).json({ error: "Missing url parameter" });
+  const itag = req.query.itag;
 
-  if (activeJobs >= MAX_CONCURRENT_JOBS) {
-    res.setHeader("Retry-After", "5"); // seconds
-    return res.status(503).json({ error: "Server busy. Try again shortly." });
+  if (!url || !itag) {
+    return res.status(400).json({ error: "Missing url or itag parameter" });
   }
 
-  activeJobs++;
-  const startTime = Date.now();
-  console.info(`[${new Date().toISOString()}] Starting job. Active: ${activeJobs}`);
+  try {
+    const info = await ytdl.getInfo(url);
+    const format = ytdl.chooseFormat(info.formats, { quality: itag });
 
-  // sanitize filename
-  const safeFilename = (req.query.filename || "video").replace(/[^\w\-_. ]+/g, "");
-  res.setHeader("Content-Disposition", `attachment; filename="${safeFilename}.mp4"`);
-  res.setHeader("Content-Type", "video/mp4");
-
-  // yt-dlp outputs to stdout (-o -), limiting to 720p
-  // We use '-f best[height<=720]/best' so if exact quality not available it falls back.
-  const ytdlp = spawn("yt-dlp", ["-f", "best[height<=720]/best", "-o", "-", url], { stdio: ["ignore", "pipe", "pipe"] });
-
-  // ffmpeg reads from pipe:0 and writes mp4 to pipe:1. Use copy for both codecs if possible for best performance.
-  const ffmpeg = spawn("ffmpeg", [
-    "-hide_banner",
-    "-loglevel", "warning",
-    "-i", "pipe:0",
-    "-c:v", "copy",
-    "-c:a", "aac",
-    "-f", "mp4",
-    "pipe:1"
-  ], { stdio: ["pipe", "pipe", "pipe"] });
-
-  // Pipe ytdlp -> ffmpeg -> response
-  ytdlp.stdout.pipe(ffmpeg.stdin);
-  ffmpeg.stdout.pipe(res);
-
-  // Collect errors for logging
-  ytdlp.stderr.on("data", d => console.error("yt-dlp:", d.toString().slice(0, 500)));
-  ffmpeg.stderr.on("data", d => console.error("ffmpeg:", d.toString().slice(0, 500)));
-
-  // Handle normal finish
-  ffmpeg.on("close", (code) => {
-    console.info(`[${new Date().toISOString()}] Job finished (code ${code}). Duration: ${Date.now() - startTime} ms`);
-    cleanup();
-    try { res.end(); } catch(e) {}
-  });
-
-  // If client disconnects, kill children
-  req.on("close", () => {
-    if (!res.writableEnded) {
-      console.warn("Client disconnected. Killing child processes.");
-      cleanup();
+    if (!format) {
+      return res.status(404).json({ error: "Format not found for itag " + itag });
     }
-  });
 
-  // Timeout safety: force kill if job runs too long
-  const timeout = setTimeout(() => {
-    console.warn("Job timed out. Killing processes.");
-    cleanup();
-  }, JOB_TIMEOUT_MS);
+    const safeFilename = (info.videoDetails.title || "video").replace(/[^\w\-_. ]+/g, "");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeFilename}.mp4"`);
+    res.setHeader("Content-Type", "video/mp4");
 
-  function cleanup() {
-    activeJobs = Math.max(0, activeJobs - 1);
-    clearTimeout(timeout);
-    // kill processes gracefully
-    for (const p of [ytdlp, ffmpeg]) {
-      try {
-        if (!p.killed) p.kill("SIGKILL");
-      } catch (e) { /* ignore */ }
+    ytdl(url, { format }).pipe(res);
+  } catch (err) {
+    console.error("download error:", err?.message || err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: "Download failed", details: err?.message || String(err) });
     }
   }
 });
 
-/**
- * Health & info
- */
+
+/** /health → simple server status */
 app.get("/health", (req, res) => {
   res.json({
     status: "ok",
-    activeJobs,
     cpus: os.cpus().length,
     memoryFreeMB: Math.round(os.freemem() / 1024 / 1024)
   });
 });
 
 app.listen(PORT, HOST, () => {
-  console.log(`✅ Studio backend listening on ${HOST}:${PORT}`);
-  console.log(`Max concurrent jobs: ${MAX_CONCURRENT_JOBS}`);
+  console.log(`✅ Studio backend listening on http://${HOST}:${PORT}`);
 });

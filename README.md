@@ -91,14 +91,3 @@ Since this is a YouTube downloader, add a small disclaimer:
 
 ⚠️ This project is for educational purposes.  
 Respect YouTube’s Terms of Service when using this software.
-
-
-
-### Environment variables (`.env`)
-
-```env
-PORT=4000
-HOST=0.0.0.0
-JOB_TIMEOUT_MS=900000
-ALLOWED_ORIGINS=http://localhost:3000,https://your-frontend.com
-```

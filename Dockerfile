@@ -1,17 +1,17 @@
-FROM node:24
+FROM node:24.9.0
 
-# Install dependencies (ffmpeg + yt-dlp)
-RUN apt-get update && apt-get install -y ffmpeg python3 python3-pip
-RUN pip3 install yt-dlp
+# Install ffmpeg
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 # Set working directory
 WORKDIR /app
 
-# Copy package.json and install
+# Copy package.json and install deps
 COPY package*.json ./
-RUN npm install
+RUN npm install --production
 
-# Copy all project files
+# Copy source code
 COPY . .
 
 # Expose backend port

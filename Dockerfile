@@ -1,8 +1,12 @@
 FROM node:24
 
 # Install ffmpeg
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+# RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    # && rm -rf /var/lib/apt/lists/*
+# Install yt-dlp
+RUN apt-get update && apt-get install -y ffmpeg python3-pip
+RUN pip3 install -U yt-dlp
+
 
 # Set working directory
 WORKDIR /app

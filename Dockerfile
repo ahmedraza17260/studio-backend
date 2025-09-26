@@ -1,4 +1,4 @@
-FROM node:24.9.0
+FROM node:24
 
 # Install ffmpeg
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
